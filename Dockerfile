@@ -18,6 +18,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     HOST=0.0.0.0 \
     HF_MODEL_REPO=alexfrih/Qwen4-35B-A3B-GSQ3-CPU-GGUF \
     HF_NGRAM_REPO=ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF \
+    VARIANT=base \
     LOW_RAM=auto \
     FULL_VOCAB=0 \
     CTX=auto \

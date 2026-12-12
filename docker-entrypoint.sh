@@ -7,12 +7,21 @@ BACKEND_PORT="${BACKEND_PORT:-8081}"
 HOST="${HOST:-0.0.0.0}"
 HF_MODEL_REPO="${HF_MODEL_REPO:-alexfrih/Qwen4-35B-A3B-GSQ3-CPU-GGUF}"
 HF_NGRAM_REPO="${HF_NGRAM_REPO:-ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF}"
+VARIANT="${VARIANT:-base}"
 LOW_RAM="${LOW_RAM:-auto}"
 FULL_VOCAB="${FULL_VOCAB:-0}"
 CTX="${CTX:-auto}"
 THREADS="${THREADS:-auto}"
 API_KEY="${API_KEY:-}"
 ALLOW_CUSTOM_BACKEND="${ALLOW_CUSTOM_BACKEND:-0}"
+
+case "$VARIANT" in
+  base)  MODEL_PREFIX="Qwen4" ;;
+  swift) MODEL_PREFIX="Swift-Qwen4" ;;
+  *) echo "[qwen4-docker] ERROR: Unknown VARIANT '$VARIANT' (expected: base or swift)" >&2; exit 1 ;;
+esac
+SHARD1_NAME="${MODEL_PREFIX}-GSQ3-HCQ5-F32R-00001-of-00002.gguf"
+SHARD2_NAME="${MODEL_PREFIX}-GSQ3-HCQ5-F32R-00002-of-00002.gguf"
 
 mkdir -p "$DATA_DIR/models"
 
@@ -75,7 +84,7 @@ elif [[ "$RAM_GB" -lt 22 ]]; then
 fi
 [[ "$CTX" = "auto" ]] && CTX="$DEFAULT_CTX"
 
-echo "[qwen4-docker] ISA=${ISA} | Threads=${THREADS} | RAM=${RAM_GB} GiB | LOW_RAM=${LOW_RAM} | CTX=${CTX}"
+echo "[qwen4-docker] ISA=${ISA} | Threads=${THREADS} | RAM=${RAM_GB} GiB | VARIANT=${VARIANT} | LOW_RAM=${LOW_RAM} | CTX=${CTX}"
 
 # Start Web Chat immediately so browser gets live status while weights download/load
 WEB_ARGS=(
@@ -104,12 +113,14 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 # Download pre-converted GGUF + shortlists + ngram table into /data if not already present (offline-safe & resumable)
-python3 - "$DATA_DIR" "$HF_MODEL_REPO" "$HF_NGRAM_REPO" <<'PY'
+python3 - "$DATA_DIR" "$HF_MODEL_REPO" "$HF_NGRAM_REPO" "$SHARD1_NAME" "$SHARD2_NAME" <<'PY'
 import concurrent.futures, os, pathlib, sys, threading, time, urllib.request
 
 data_dir = pathlib.Path(sys.argv[1])
 hf_model = sys.argv[2]
 hf_ngram = sys.argv[3]
+shard1_name = sys.argv[4]
+shard2_name = sys.argv[5]
 models_dir = data_dir / "models"
 
 for dest, min_sz, url in [
@@ -199,19 +210,30 @@ def download_parallel(dest: pathlib.Path, url: str, workers: int = 12):
     os.replace(tmp, dest)
     done_log.unlink(missing_ok=True)
 
-shard2 = models_dir / "Qwen4-GSQ3-HCQ5-F32R-00002-of-00002.gguf"
-legacy_ngram = models_dir / "Qwen4-35B-A3B-ngram-Q8_0.gguf"
+shard2 = models_dir / shard2_name
 
-# Backward-compatible migration: reuse legacy filename without symlinks (safe on Windows NTFS bind mounts)
-if not shard2.exists() and not shard2.is_symlink() and legacy_ngram.exists() and legacy_ngram.stat().st_size > 1_000_000_000:
-    try:
-        os.link(legacy_ngram, shard2)
-    except OSError:
-        os.replace(legacy_ngram, shard2)
+# Backward-compatible migration & cross-variant reuse (safe on Windows NTFS bind mounts, zero symlinks)
+if not shard2.exists() and not shard2.is_symlink():
+    for sibling_name in (
+        "Qwen4-GSQ3-HCQ5-F32R-00002-of-00002.gguf",
+        "Swift-Qwen4-GSQ3-HCQ5-F32R-00002-of-00002.gguf",
+        "Qwen4-35B-A3B-ngram-Q8_0.gguf",
+    ):
+        cand = models_dir / sibling_name
+        if cand != shard2 and cand.exists() and cand.stat().st_size > 1_000_000_000:
+            try:
+                os.link(cand, shard2)
+                print(f"[qwen4-docker] Reused {cand.name} as {shard2.name}", flush=True)
+            except OSError as exc:
+                if sibling_name == "Qwen4-35B-A3B-ngram-Q8_0.gguf":
+                    os.replace(cand, shard2)
+                else:
+                    print(f"[qwen4-docker] Could not hard-link {cand.name} ({exc}); will download shard 2", flush=True)
+            break
 
 for dest, url in [
-    (models_dir / "Qwen4-GSQ3-HCQ5-F32R-00001-of-00002.gguf",
-     f"https://huggingface.co/{hf_model}/resolve/main/Qwen4-GSQ3-HCQ5-F32R-00001-of-00002.gguf"),
+    (models_dir / shard1_name,
+     f"https://huggingface.co/{hf_model}/resolve/main/{shard1_name}"),
     (shard2,
      f"https://huggingface.co/{hf_ngram}/resolve/main/ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf"),
 ]:
@@ -227,7 +249,7 @@ if [[ "$FULL_VOCAB" != "1" ]]; then
 fi
 
 LLAMA_ARGS=(
-  -m "$DATA_DIR/models/Qwen4-GSQ3-HCQ5-F32R-00001-of-00002.gguf"
+  -m "$DATA_DIR/models/${SHARD1_NAME}"
   --alias qwen4-35b-a3b
   --host 127.0.0.1 --port "$BACKEND_PORT"
   -ngl 0 -t "$THREADS" -c "$CTX" -np 1

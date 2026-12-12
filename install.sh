@@ -14,6 +14,7 @@ HOST="${QWEN4_HOST:-}"
 PORT="${QWEN4_PORT:-8080}"
 BACKEND_PORT="${QWEN4_BACKEND_PORT:-8081}"
 API_KEY="${QWEN4_API_KEY:-}"
+VARIANT="${QWEN4_VARIANT:-base}"
 FULL_VOCAB="${QWEN4_FULL_VOCAB:-0}"
 LOW_RAM="${QWEN4_LOW_RAM:-auto}"
 SYSTEM_INSTALL="0"
@@ -27,6 +28,7 @@ while [[ $# -gt 0 ]]; do
     --port) PORT="$2"; shift 2 ;;
     --backend-port) BACKEND_PORT="$2"; shift 2 ;;
     --api-key) API_KEY="$2"; shift 2 ;;
+    --variant) VARIANT="$2"; shift 2 ;;
     --full-vocab) FULL_VOCAB="1"; shift ;;
     --low-ram) LOW_RAM="1"; shift ;;
     --system) SYSTEM_INSTALL="1"; shift ;;
@@ -42,6 +44,7 @@ Options:
   --port PORT         Web Chat + OpenAI API port (default: 8080)
   --backend-port PORT Internal llama-server port (default: 8081)
   --api-key KEY       Optional Bearer API key
+  --variant NAME      Model weights: base (Qwen4-35B-A3B) or swift (Swift-Qwen4-35B-A3B, -57% tokens on coding)
   --full-vocab        Use all 248,320 tokens (CJK/Arabic/Emoji; ~10% slower)
   --low-ram           Force 8 GB RAM mode (mmap experts on NVMe, 0 swap)
   --system            Install to /opt/qwen4 with systemd services (requires root)
@@ -54,6 +57,14 @@ HELP
     *) echo "[qwen4] Unknown option: $1" >&2; exit 1 ;;
   esac
 done
+
+case "$VARIANT" in
+  base)  MODEL_PREFIX="Qwen4" ;;
+  swift) MODEL_PREFIX="Swift-Qwen4" ;;
+  *) echo "[qwen4] ERROR: Unknown --variant '$VARIANT' (expected: base or swift)" >&2; exit 1 ;;
+esac
+SHARD1_NAME="${MODEL_PREFIX}-GSQ3-HCQ5-F32R-00001-of-00002.gguf"
+SHARD2_NAME="${MODEL_PREFIX}-GSQ3-HCQ5-F32R-00002-of-00002.gguf"
 
 OS="$(uname -s)"
 ARCH="$(uname -m)"
@@ -168,6 +179,7 @@ echo "  ---------------------------------------------------"
 echo "  OS / Arch   : ${OS} / ${ARCH} (${ISA})"
 echo "  CPU / RAM   : ${CORES} threads / ${RAM_GB} GiB RAM"
 echo "  Install dir : ${INSTALL_DIR}"
+echo "  Variant     : ${VARIANT} (${SHARD1_NAME})"
 echo "  Mode        : $( [[ "$LOW_RAM" = "1" ]] && echo "8 GB Low-RAM (mmap NVMe, 0 swap)" || echo "Full RAM (GSQ3-HCQ5-F32R, 13.2 GiB)" )"
 echo "  ---------------------------------------------------"
 echo ""
@@ -277,30 +289,43 @@ rm -rf "$TMP_TAR"
 if [[ "$SKIP_WEIGHTS" = "1" ]]; then
   echo "[3/4] Skipping weight download (--skip-weights)."
 else
-  echo "[3/4] Downloading pre-converted GSQ3-HCQ5-F32R (13.2 GiB) + n-gram table (20.3 GiB)..."
-  python3 - "$INSTALL_DIR" "$HF_MODEL_REPO" "$HF_NGRAM_REPO" <<'PY'
+  echo "[3/4] Downloading pre-converted ${MODEL_PREFIX}-GSQ3-HCQ5-F32R (13.2 GiB) + n-gram table (20.3 GiB)..."
+  python3 - "$INSTALL_DIR" "$HF_MODEL_REPO" "$HF_NGRAM_REPO" "$SHARD1_NAME" "$SHARD2_NAME" <<'PY'
 import concurrent.futures, os, pathlib, sys, threading, time, urllib.request
 
 install_dir = pathlib.Path(sys.argv[1])
 hf_model = sys.argv[2]
 hf_ngram = sys.argv[3]
+shard1_name = sys.argv[4]
+shard2_name = sys.argv[5]
 models_dir = install_dir / "models"
 
 SMALL_FILES = [
     (install_dir / "qwen4_sl_16k.bin", 65540, f"https://huggingface.co/{hf_model}/resolve/main/qwen4_sl_16k.bin"),
     (install_dir / "qwen4_sl_latin_pure.bin", 568836, f"https://huggingface.co/{hf_model}/resolve/main/qwen4_sl_latin_pure.bin"),
 ]
-shard2 = models_dir / "Qwen4-GSQ3-HCQ5-F32R-00002-of-00002.gguf"
-legacy_ngram = models_dir / "Qwen4-35B-A3B-ngram-Q8_0.gguf"
-if not shard2.exists() and not shard2.is_symlink() and legacy_ngram.exists() and legacy_ngram.stat().st_size > 1_000_000_000:
-    try:
-        os.link(legacy_ngram, shard2)
-    except OSError:
-        os.replace(legacy_ngram, shard2)
+shard2 = models_dir / shard2_name
+if not shard2.exists() and not shard2.is_symlink():
+    for sibling_name in (
+        "Qwen4-GSQ3-HCQ5-F32R-00002-of-00002.gguf",
+        "Swift-Qwen4-GSQ3-HCQ5-F32R-00002-of-00002.gguf",
+        "Qwen4-35B-A3B-ngram-Q8_0.gguf",
+    ):
+        cand = models_dir / sibling_name
+        if cand != shard2 and cand.exists() and cand.stat().st_size > 1_000_000_000:
+            try:
+                os.link(cand, shard2)
+                print(f"  [reused] linked {shard2.name} -> {cand.name} (0 GiB re-download)", flush=True)
+            except OSError as exc:
+                if sibling_name == "Qwen4-35B-A3B-ngram-Q8_0.gguf":
+                    os.replace(cand, shard2)
+                else:
+                    print(f"  [note] could not hard-link {cand.name} ({exc}); will download shard 2", flush=True)
+            break
 
 LARGE_FILES = [
-    (models_dir / "Qwen4-GSQ3-HCQ5-F32R-00001-of-00002.gguf",
-     f"https://huggingface.co/{hf_model}/resolve/main/Qwen4-GSQ3-HCQ5-F32R-00001-of-00002.gguf"),
+    (models_dir / shard1_name,
+     f"https://huggingface.co/{hf_model}/resolve/main/{shard1_name}"),
     (shard2,
      f"https://huggingface.co/{hf_ngram}/resolve/main/ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf"),
 ]
@@ -450,7 +475,7 @@ Environment="QWEN4_MTP_K=2"
 Environment="GOMP_SPINCOUNT=300000"
 Environment="CUDA_VISIBLE_DEVICES="
 ExecStart=${INSTALL_DIR}/bin/llama-server \
-  -m ${INSTALL_DIR}/models/Qwen4-GSQ3-HCQ5-F32R-00001-of-00002.gguf \
+  -m ${INSTALL_DIR}/models/${SHARD1_NAME} \
   --alias qwen4-35b-a3b \
   --host 127.0.0.1 --port ${BACKEND_PORT} ${API_FLAG} \
   -ngl 0 -t ${CORES} -c ${CTX} -np 1 \
@@ -506,11 +531,11 @@ if [[ ":${PATH:-}:" != *":${BIN_LINK_DIR}:"* ]]; then
   echo "[qwen4] Tip: add ${BIN_LINK_DIR} to your PATH to run 'qwen4' directly."
 fi
 if [[ "$NO_START" = "1" ]]; then
-  echo "[qwen4] Launch anytime with: ${BIN_LINK_DIR}/qwen4 start --host ${HOST} --port ${PORT} --open"
+  echo "[qwen4] Launch anytime with: ${BIN_LINK_DIR}/qwen4 start --variant ${VARIANT} --host ${HOST} --port ${PORT} --open"
   exit 0
 fi
 
-START_ARGS=(start --host "$HOST" --port "$PORT" --backend-port "$BACKEND_PORT")
+START_ARGS=(start --variant "$VARIANT" --host "$HOST" --port "$PORT" --backend-port "$BACKEND_PORT")
 [[ -n "$API_KEY" ]] && START_ARGS+=(--api-key "$API_KEY")
 [[ "$LOW_RAM" = "1" ]] && START_ARGS+=(--low-ram)
 [[ "$FULL_VOCAB" = "1" ]] && START_ARGS+=(--full-vocab)

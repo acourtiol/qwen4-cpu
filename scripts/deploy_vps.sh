@@ -35,6 +35,17 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+if [ "$VARIANT" = "swift" ]; then
+  SRC_HF_REPO="ukisai/Swift-Qwen4-35B-A3B-GSQ-RCO-GGUF"
+  MODEL_PREFIX="Swift-Qwen4"
+elif [ "$VARIANT" = "base" ]; then
+  SRC_HF_REPO="ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF"
+  MODEL_PREFIX="Qwen4"
+else
+  echo "Unknown --variant: $VARIANT (expected: base or swift)" >&2
+  exit 1
+fi
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export DEBIAN_FRONTEND=noninteractive
 
@@ -61,17 +72,6 @@ cmake -S "$INSTALL_DIR/ik_llama.cpp" -B "$INSTALL_DIR/ik_llama.cpp/build" -G Nin
   -DCMAKE_EXE_LINKER_FLAGS="-flto=auto" >/dev/null
 cmake --build "$INSTALL_DIR/ik_llama.cpp/build" -j "$THREADS" --target llama-cli llama-quantize llama-server >/tmp/ik_build.log 2>&1 &
 BUILD_PID=$!
-
-if [ "$VARIANT" = "swift" ]; then
-  SRC_HF_REPO="ukisai/Swift-Qwen4-35B-A3B-GSQ-RCO-GGUF"
-  MODEL_PREFIX="Swift-Qwen4"
-elif [ "$VARIANT" = "base" ]; then
-  SRC_HF_REPO="ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF"
-  MODEL_PREFIX="Qwen4"
-else
-  echo "Unknown --variant: $VARIANT (expected: base or swift)" >&2
-  exit 1
-fi
 
 if [ "$PROFILE" = "gsq2-pro" ]; then
   SRC_NAME="${MODEL_PREFIX}-35B-A3B-GSQ-RCO-IQ2_S-00001-of-00002.gguf"

@@ -51,12 +51,16 @@ Run Alibaba's 56.4B-parameter `Qwen4-35B-A3B` at **13 to 85 tok/s** on ordinary 
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/alexfrih/qwen4-cpu/main/install.sh | bash
+# Optional Swift-Qwen4 variant (2.28x faster coding wall-clock, -57% tokens, same 14 GiB RAM):
+curl -fsSL https://raw.githubusercontent.com/alexfrih/qwen4-cpu/main/install.sh | bash -s -- --variant swift
 ```
 
 **Windows 10/11 `x86_64` (PowerShell, standalone 0-DLL `.exe`):**
 
 ```powershell
 irm https://raw.githubusercontent.com/alexfrih/qwen4-cpu/main/install.ps1 | iex
+# Optional Swift-Qwen4 variant:
+# $env:QWEN4_VARIANT="swift"; irm https://raw.githubusercontent.com/alexfrih/qwen4-cpu/main/install.ps1 | iex
 ```
 
 Auto-detects RAM (`8 GB` / `16 GB` / `24 GB` / `32 GB+`), CPU ISA (`AVX-512`, `AVX2`, or Apple Silicon NEON), and Intel hybrid P-cores, fetches the SHA-256 verified engine ([GitHub Releases `v1.0.0`](https://github.com/alexfrih/qwen4-cpu/releases/tag/v1.0.0)) + pre-converted weights ([`alexfrih/Qwen4-35B-A3B-GSQ3-CPU-GGUF`](https://huggingface.co/alexfrih/Qwen4-35B-A3B-GSQ3-CPU-GGUF)), and opens Web Chat + OpenAI `/v1` API on `http://127.0.0.1:8080`.
@@ -83,7 +87,7 @@ curl -s http://127.0.0.1:8080/v1/chat/completions \
 docker run -it --rm -p 127.0.0.1:8080:8080 -v qwen4-data:/data ghcr.io/alexfrih/qwen4-cpu:latest
 ```
 
-Bundles both portable `AVX2` and `AVX-512` engines (auto-selected at runtime), respects cgroup RAM limits, supports offline restarts once `/data` is cached, and accepts `-e API_KEY=...`, `-e LOW_RAM=1`, `-e FULL_VOCAB=1`, `-e CTX=16384`.
+Bundles both portable `AVX2` and `AVX-512` engines (auto-selected at runtime), respects cgroup RAM limits, supports offline restarts once `/data` is cached, and accepts `-e VARIANT=swift`, `-e API_KEY=...`, `-e LOW_RAM=1`, `-e FULL_VOCAB=1`, `-e CTX=16384`.
 
 ### 3. Remote Linux VPS (`systemd` or Zero-SSH `cloud-init`)
 
@@ -209,7 +213,18 @@ Every figure below was directly measured on live hardware (raw JSON: [benchmarks
 | 3-Task Coding Suite (`algo_dp`, `csv_rfc4180`, `ts_lru`) | `128.7 s` (`2,898 tok`, `23.7 tok/s`) | **`56.5 s`** (**`1,243 tok`**, `23.7 tok/s`) | **`2.28x` faster** (**`-57.1%`** tokens) |
 | 8-Task Voice & Tool-Calling Suite (FR) | `8/8` (`852 tok`, `23.6 tok/s`) | **`8/8`** (`808 tok`, `20.9 tok/s`) | `100%` tool parity, `-5.2%` tokens |
 
-Deploy from source with `--variant swift` (`sudo bash scripts/deploy_vps.sh --variant swift --profile gsq3-hcq5`), or launch an existing Swift GGUF with `qwen4 start --variant swift --open`.
+Zero-compile 1-click install (pulls pre-converted `Swift-Qwen4-GSQ3-HCQ5-F32R-00001-of-00002.gguf` from [`alexfrih/Qwen4-35B-A3B-GSQ3-CPU-GGUF`](https://huggingface.co/alexfrih/Qwen4-35B-A3B-GSQ3-CPU-GGUF) and reuses shard 2 without re-downloading 20.3 GiB if already present):
+
+```bash
+# Linux / macOS / WSL2:
+curl -fsSL https://raw.githubusercontent.com/alexfrih/qwen4-cpu/main/install.sh | bash -s -- --variant swift
+# Docker:
+docker run -it --rm -p 127.0.0.1:8080:8080 -e VARIANT=swift -v qwen4-data:/data ghcr.io/alexfrih/qwen4-cpu:latest
+# Relaunch anytime:
+qwen4 start --variant swift --open
+```
+
+Or build from source directly from [`ukisai/Swift-Qwen4-35B-A3B-GSQ-RCO-GGUF`](https://huggingface.co/ukisai/Swift-Qwen4-35B-A3B-GSQ-RCO-GGUF) via `sudo bash scripts/deploy_vps.sh --variant swift --profile gsq3-hcq5`.
 
 ---
 

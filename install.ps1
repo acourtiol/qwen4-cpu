@@ -2,7 +2,7 @@
 # Usage:
 #   irm https://raw.githubusercontent.com/alexfrih/qwen4-cpu/main/install.ps1 | iex
 # Optional env vars:
-#   $env:QWEN4_DIR, $env:QWEN4_PORT, $env:QWEN4_API_KEY, $env:QWEN4_LOW_RAM="1",
+#   $env:QWEN4_DIR, $env:QWEN4_PORT, $env:QWEN4_API_KEY, $env:QWEN4_VARIANT="base|swift", $env:QWEN4_LOW_RAM="1",
 #   $env:QWEN4_FULL_VOCAB="1", $env:QWEN4_ISA="avx2|avx512", $env:QWEN4_NO_START="1", $env:QWEN4_SKIP_WEIGHTS="1"
 & {
 $ErrorActionPreference = "Stop"
@@ -18,6 +18,14 @@ $HostAddr    = if ($env:QWEN4_HOST)         { $env:QWEN4_HOST }         else { "
 $Port        = if ($env:QWEN4_PORT)         { $env:QWEN4_PORT }         else { "8080" }
 $BackendPort = if ($env:QWEN4_BACKEND_PORT) { $env:QWEN4_BACKEND_PORT } else { "8081" }
 $ApiKey      = if ($env:QWEN4_API_KEY)      { $env:QWEN4_API_KEY }      else { "" }
+$Variant     = if ($env:QWEN4_VARIANT)      { $env:QWEN4_VARIANT.ToLowerInvariant() } else { "base" }
+if ($Variant -ne "base" -and $Variant -ne "swift") {
+    throw "[qwen4] Unknown QWEN4_VARIANT '$Variant' (expected: base or swift)."
+}
+$ModelPrefix = if ($Variant -eq "swift") { "Swift-Qwen4" } else { "Qwen4" }
+$Shard1Name  = "$ModelPrefix-GSQ3-HCQ5-F32R-00001-of-00002.gguf"
+$Shard2Name  = "$ModelPrefix-GSQ3-HCQ5-F32R-00002-of-00002.gguf"
+$Shard1MinBytes = if ($Variant -eq "swift") { [int64]14133780704 } else { [int64]14133780768 }
 $FullVocab   = if ($env:QWEN4_FULL_VOCAB -eq "1") { $true } else { $false }
 $NoStart     = if ($env:QWEN4_NO_START -eq "1")   { $true } else { $false }
 $SkipWeights = if ($env:QWEN4_SKIP_WEIGHTS -eq "1") { $true } else { $false }
@@ -75,6 +83,7 @@ Write-Host "  ---------------------------------------------------------"
 Write-Host "  CPU / ISA   : $CpuName ($Threads threads, $Isa)"
 Write-Host "  RAM         : $RamGb GiB"
 Write-Host "  Install dir : $InstallDir"
+Write-Host "  Variant     : $Variant ($Shard1Name)"
 Write-Host "  Mode        : $(if ($LowRam) { 'Low-RAM (mmap experts + NVMe n-gram)' } else { 'Full RAM (GSQ3-HCQ5-F32R, 13.2 GiB)' })"
 Write-Host "  ---------------------------------------------------------"
 Write-Host ""
@@ -227,9 +236,23 @@ try {
             Move-Item -Force $part $dst
         }
 
+        $Shard2Dst = Join-Path $InstallDir ("models\" + $Shard2Name)
+        if (-not (Test-Path $Shard2Dst)) {
+            foreach ($sib in @("Qwen4-GSQ3-HCQ5-F32R-00002-of-00002.gguf", "Swift-Qwen4-GSQ3-HCQ5-F32R-00002-of-00002.gguf", "Qwen4-35B-A3B-ngram-Q8_0.gguf")) {
+                $cand = Join-Path $InstallDir ("models\" + $sib)
+                if ($cand -ne $Shard2Dst -and (Test-Path $cand) -and ((Get-Item $cand).Length -ge [int64]21760487616)) {
+                    try {
+                        New-Item -ItemType HardLink -Path $Shard2Dst -Target $cand | Out-Null
+                        Write-Host "  [reused] linked $Shard2Name -> $sib (0 GiB re-download)"
+                    } catch {}
+                    break
+                }
+            }
+        }
+
         foreach ($f in @(
-            @{ Name = "Qwen4-GSQ3-HCQ5-F32R-00001-of-00002.gguf"; MinBytes = [int64]14133780768; Url = "https://huggingface.co/$HfModelRepo/resolve/main/Qwen4-GSQ3-HCQ5-F32R-00001-of-00002.gguf" },
-            @{ Name = "Qwen4-GSQ3-HCQ5-F32R-00002-of-00002.gguf"; MinBytes = [int64]21760487616; Url = "https://huggingface.co/$HfNgramRepo/resolve/main/ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf" }
+            @{ Name = $Shard1Name; MinBytes = $Shard1MinBytes; Url = "https://huggingface.co/$HfModelRepo/resolve/main/$Shard1Name" },
+            @{ Name = $Shard2Name; MinBytes = [int64]21760487616; Url = "https://huggingface.co/$HfNgramRepo/resolve/main/ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf" }
         )) {
             $dst = Join-Path $InstallDir ("models\" + $f.Name)
             if ((Test-Path $dst) -and ((Get-Item $dst).Length -ge $f.MinBytes)) {
@@ -271,11 +294,11 @@ try {
 Write-Host ""
 Write-Host "[qwen4] Installed cleanly to $InstallDir!"
 if ($NoStart) {
-    Write-Host "[qwen4] Launch anytime with: qwen4 start --open"
+    Write-Host "[qwen4] Launch anytime with: qwen4 start --variant $Variant --open"
     return
 }
 
-$StartArgs = @((Join-Path $InstallDir "qwen4.py"), "start", "--host", $HostAddr, "--port", $Port, "--backend-port", $BackendPort, "--open")
+$StartArgs = @((Join-Path $InstallDir "qwen4.py"), "start", "--variant", $Variant, "--host", $HostAddr, "--port", $Port, "--backend-port", $BackendPort, "--open")
 if ($ApiKey)    { $StartArgs += @("--api-key", $ApiKey) }
 if ($LowRam)    { $StartArgs += "--low-ram" }
 if ($FullVocab) { $StartArgs += "--full-vocab" }
