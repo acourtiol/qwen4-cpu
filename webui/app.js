@@ -72,6 +72,7 @@
     promptInput: $('promptInput'),
     btnWebSearch: $('btnWebSearch'),
     webSearchState: $('webSearchState'),
+    reasoningSeg: $('reasoningSeg'),
     reasoningEffort: $('reasoningEffort'),
     draftTokenHint: $('draftTokenHint'),
     btnStop: $('btnStop'),
@@ -108,6 +109,7 @@
       temperature: 0.6,
       maxTokens: 4096,
       ctxSize: 32768,
+      reasoningEffort: 'low',
       systemPrompt: DEFAULT_SYSTEM_PROMPT,
       searxngUrl: '',
       fetchPages: true,
@@ -733,6 +735,22 @@
     els.webSearchState.textContent = webSearchEnabled ? 'ON' : 'OFF';
   }
 
+  function setReasoningEffort(effort, persist = true) {
+    const val = ['off', 'low', 'high', 'xhigh'].includes(effort) ? effort : 'low';
+    if (els.reasoningEffort) els.reasoningEffort.value = val;
+    if (els.reasoningSeg) {
+      els.reasoningSeg.querySelectorAll('.seg-btn').forEach((btn) => {
+        const active = btn.dataset.effort === val;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
+    }
+    if (persist) {
+      settings.reasoningEffort = val;
+      saveSettings();
+    }
+  }
+
   function buildAuthHeaders(extra = {}) {
     const headers = { ...extra };
     if (settings.apiKey && settings.apiKey.trim()) {
@@ -839,11 +857,15 @@
         els.emptyModelLine.textContent = `Connected to ${label} (${computeTag}) · live tok/s, cold start / prefix cache, and zero-key local web search.`;
         els.rtServer.textContent = `${computeTag} · ${data.latency_ms != null ? data.latency_ms + ' ms' : 'Online'}`;
         const slots = data.total_slots || 1;
-        const ramUsed = binfo && binfo.loaded_gb ? ` · ${binfo.loaded_gb.toFixed(1)} GB RAM` : '';
+        const memKind = binfo && binfo.compute_mode === 'gpu' ? 'VRAM' : 'RAM';
+        const ramUsed = binfo && binfo.loaded_gb ? ` · ${binfo.loaded_gb.toFixed(1)} GB ${memKind}` : '';
         els.rtSlots.textContent = `${label} · ${slots} slot${slots > 1 ? 's' : ''}${ramUsed}`;
         if (!localStorage.getItem(STORAGE_SETTINGS) && data.default_model) {
           settings.model = data.default_model;
-          if (data.ctx_size) settings.ctxSize = data.ctx_size;
+        }
+        if (data.ctx_size && data.ctx_size >= 2048) {
+          settings.ctxSize = data.ctx_size;
+          updateContextGauge();
         }
         const ctxK = Math.round((data.ctx_size || settings.ctxSize || 32768) / 1024);
         els.rtCtx.textContent = `${ctxK}k tokens`;
@@ -1377,6 +1399,12 @@
   });
 
   els.btnWebSearch.addEventListener('click', () => setWebSearch(!webSearchEnabled));
+  if (els.reasoningSeg) {
+    els.reasoningSeg.addEventListener('click', (e) => {
+      const btn = e.target.closest('.seg-btn');
+      if (btn && btn.dataset.effort) setReasoningEffort(btn.dataset.effort, true);
+    });
+  }
   els.btnStop.addEventListener('click', stopGeneration);
   els.btnExport.addEventListener('click', exportMarkdown);
   els.btnGuide.addEventListener('click', () => els.guideModal.classList.remove('hidden'));
@@ -1501,6 +1529,7 @@
   });
 
   // Init
+  setReasoningEffort(settings.reasoningEffort || 'low', false);
   renderAll();
   refreshConfig();
 })();

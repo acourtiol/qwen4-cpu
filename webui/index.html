@@ -283,14 +283,16 @@
                 <span class="toggle-state" id="webSearchState">OFF</span>
               </button>
 
-              <label class="reasoning-select-wrap" title="Model reasoning effort">
+              <div class="reasoning-seg-wrap" role="group" aria-label="Reasoning effort">
                 <span class="ctrl-lbl">Reasoning</span>
-                <select id="reasoningEffort" class="mini-select" aria-label="Reasoning effort">
-                  <option value="low" selected>Low</option>
-                  <option value="off">Off</option>
-                  <option value="high">High</option>
-                </select>
-              </label>
+                <div class="seg-well" id="reasoningSeg">
+                  <button type="button" class="seg-btn" data-effort="off" aria-pressed="false">Off</button>
+                  <button type="button" class="seg-btn active" data-effort="low" aria-pressed="true">Low</button>
+                  <button type="button" class="seg-btn" data-effort="high" aria-pressed="false">High</button>
+                  <button type="button" class="seg-btn" data-effort="xhigh" aria-pressed="false">XHigh</button>
+                </div>
+                <input type="hidden" id="reasoningEffort" value="low">
+              </div>
             </div>
 
             <div class="composer-actions">
