@@ -129,7 +129,7 @@ git clone https://github.com/alexfrih/qwen4-cpu.git && cd qwen4-cpu
 
 # Full from-source native LTO build + GSQ3-HCQ5-F32R conversion + systemd deploy:
 sudo bash scripts/deploy_vps.sh --profile gsq3-hcq5 --port 8080 --api-key "sk-$(openssl rand -hex 24)"
-# Optional flags: --full-vocab (all 248k tokens), --low-ram (8 GB VPS), --ctx 8192 --cache-ram 128 (16 GB VPS)
+# Optional flags: --variant swift (UkisAI Swift-Qwen4-35B-A3B, -57% tokens / 2.28x wall-clock speedup), --full-vocab (all 248k tokens), --low-ram (8 GB VPS), --ctx 8192 --cache-ram 128 (16 GB VPS)
 ```
 
 **Lean OpenCode v2.5+ config (~2k base context instead of 13k default):**
@@ -199,6 +199,17 @@ Every figure below was directly measured on live hardware (raw JSON: [benchmarks
 | **Hetzner `cpx62`** (16c EPYC-Genoa DDR5, 32 GB) | **€110.49** | `GSQ2-ActiveSlim-Pro` | 11.6 GiB | **58.8 – 68.0 tok/s** | **81.8 tok/s** | **82.6 – 84.6 tok/s** |
 
 *Note: `cx33` measured inside a strict `MemoryMax=7600M` `MemorySwapMax=0` Linux cgroup (`-t 4`). `cpx42` measured live with the prebuilt `v1.0.0` `AVX-512` binary during the 1x Web Chat recording above (`13.6 GiB` RSS, `0 B` swap, `0.49s` TTFT, `-c 8192 -b 512 -ub 512`). Apple M6 measured at `-t 10` (`-t 8` hit `61.0 tok/s` refactor, `3.96s` cold boot, `0.61s` boot / `41.5 tok/s` in `--low-ram`); Apple M5 measured on a busy 24 GB laptop with ~15 GB background desktop apps open.*
+
+### Optional Variant: `Swift-Qwen4-35B-A3B` (`--variant swift`, 2.28x Faster Coding Wall-Clock)
+
+[`ukisai/Swift-Qwen4-35B-A3B`](https://huggingface.co/ukisai/Swift-Qwen4-35B-A3B) (Apache 2.0) keeps the exact Qwen4-35B-A3B architecture and the byte-identical 20.5B n-gram shard (`sha256: 537fac73...`), so `qwen4-cpu` converts and serves it with the same `GSQ3-HCQ5-F32R` pipeline while cutting verbose thinking tokens by over half. Directly measured apples-to-apples on local **Intel Core i9-12900K** (8 P-cores pinned, 0% GPU; raw JSON: [benchmarks/results/swift_vs_base_i9_12900k.json](benchmarks/results/swift_vs_base_i9_12900k.json)):
+
+| Identical Pure-CPU Benchmark (`i9-12900K`, 0% GPU) | Base `Qwen4-GSQ3-HCQ5-F32R` | **`Swift-Qwen4-GSQ3-HCQ5-F32R`** | Measured Gain |
+|---|---:|---:|---:|
+| 3-Task Coding Suite (`algo_dp`, `csv_rfc4180`, `ts_lru`) | `128.7 s` (`2,898 tok`, `23.7 tok/s`) | **`56.5 s`** (**`1,243 tok`**, `23.7 tok/s`) | **`2.28x` faster** (**`-57.1%`** tokens) |
+| 8-Task Voice & Tool-Calling Suite (FR) | `8/8` (`852 tok`, `23.6 tok/s`) | **`8/8`** (`808 tok`, `20.9 tok/s`) | `100%` tool parity, `-5.2%` tokens |
+
+Deploy from source with `--variant swift` (`sudo bash scripts/deploy_vps.sh --variant swift --profile gsq3-hcq5`), or launch an existing Swift GGUF with `qwen4 start --variant swift --open`.
 
 ---
 
@@ -323,7 +334,7 @@ All 9 patches live in a single reproducible script ([patches/patch_ik_llama.py](
 
 ## Credits & License
 
-Built on top of [`Qwen/Qwen4-35B-A3B`](https://huggingface.co/Qwen/Qwen4-35B-A3B) (Alibaba Qwen Team), [`ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF`](https://huggingface.co/ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF) (ISTA-DASLab), and [`ikawrakow/ik_llama.cpp`](https://github.com/ikawrakow/ik_llama.cpp) (Iwan Kawrakow).
+Built on top of [`Qwen/Qwen4-35B-A3B`](https://huggingface.co/Qwen/Qwen4-35B-A3B) (Alibaba Qwen Team), [`ukisai/Swift-Qwen4-35B-A3B`](https://huggingface.co/ukisai/Swift-Qwen4-35B-A3B) (UkisAI, optional `--variant swift`), [`ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF`](https://huggingface.co/ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF) (ISTA-DASLab), and [`ikawrakow/ik_llama.cpp`](https://github.com/ikawrakow/ik_llama.cpp) (Iwan Kawrakow).
 
 MIT License: see [LICENSE](LICENSE).
 

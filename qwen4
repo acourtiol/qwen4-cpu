@@ -241,25 +241,50 @@ def find_llama_server(override: str = "") -> str | None:
     return None
 
 
-def find_model(override: str = "") -> str | None:
+def find_model(override: str = "", variant: str = "auto") -> str | None:
     if override:
         if os.path.isfile(override):
             return override
         sys.stderr.write(f"[qwen4] ERROR: --model file not found: {override}\n")
         sys.exit(1)
+    env_models = os.environ.get("QWEN4_MODELS_DIR", "")
     local_models = str(REPO_ROOT / "models")
     user_models = str(pathlib.Path.home() / ".local/share/qwen4-cpu/models")
     win_models = str(pathlib.Path(os.environ.get("LOCALAPPDATA", "")) / "qwen4-cpu" / "models") if os.environ.get("LOCALAPPDATA") else ""
-    for base in (local_models, win_models, "/opt/qwen4/models", user_models):
+    swift_pats = (
+        "Swift-Qwen4-GSQ3-HCQ5-F32R-00001-of-00002.gguf",
+        "Swift-Qwen4-GSQ3-ActiveSlim-Pro-00001-of-00002.gguf",
+        "Swift-Qwen4-*-00001-of-*.gguf",
+        "Swift-Qwen4-*.gguf",
+    )
+    base_pats = (
+        "Qwen4-GSQ3-HCQ5-F32R-00001-of-00002.gguf",
+        "Qwen4-GSQ3-ActiveSlim-Pro-00001-of-00002.gguf",
+        "Qwen4-GSQ2-ActiveSlim-Pro-00001-of-00002.gguf",
+        "Qwen4-*-00001-of-*.gguf",
+        "*-00001-of-*.gguf",
+        "*.gguf",
+    )
+    if variant == "swift":
+        pats = swift_pats
+    elif variant == "base":
+        pats = base_pats
+    else:
+        pats = (*base_pats[:4], *swift_pats[:3], *base_pats[4:])
+
+    def _is_usable(path: str) -> bool:
+        name = os.path.basename(path).lower()
+        if "-00002-of-" in name or "-ngram-" in name:
+            return False
+        if variant == "base" and name.startswith("swift-"):
+            return False
+        return True
+
+    for base in (env_models, local_models, win_models, "/opt/qwen4/models", user_models):
         if not base:
             continue
-        for pat in (
-            os.path.join(base, "Qwen4-GSQ3-HCQ5-F32R-00001-of-00002.gguf"),
-            os.path.join(base, "Qwen4-GSQ3-ActiveSlim-Pro-00001-of-00002.gguf"),
-            os.path.join(base, "*-00001-of-*.gguf"),
-            os.path.join(base, "*.gguf"),
-        ):
-            hits = sorted(glob.glob(pat))
+        for pat in pats:
+            hits = [h for h in sorted(glob.glob(os.path.join(base, pat))) if _is_usable(h)]
             if hits:
                 return hits[0]
     return None
@@ -295,6 +320,8 @@ def cmd_install(args: argparse.Namespace) -> int:
     hw = detect_hardware()
     deploy_sh = REPO_ROOT / "scripts" / "deploy_vps.sh"
     cmd = ["bash", str(deploy_sh), *hw["deploy_args"], "--port", str(args.port)]
+    if getattr(args, "variant", "base") and args.variant != "base":
+        cmd.extend(["--variant", args.variant])
     if args.api_key:
         cmd.extend(["--api-key", args.api_key])
     if args.full_vocab:
@@ -313,7 +340,7 @@ def cmd_install(args: argparse.Namespace) -> int:
 def cmd_start(args: argparse.Namespace) -> int:
     hw = detect_hardware()
     llama_bin = find_llama_server(args.llama_bin or "")
-    model_path = find_model(args.model or "")
+    model_path = find_model(args.model or "", getattr(args, "variant", ""))
 
     low_ram = bool(args.low_ram) or (hw["ram_gb"] > 0 and (hw["ram_gb"] < 15 or (hw["os"] == "Darwin" and hw["ram_gb"] < 20)))
     tight_16g = (not low_ram) and (hw["ram_gb"] > 0 and hw["ram_gb"] < 22)
@@ -486,9 +513,11 @@ def main() -> int:
     p_inst.add_argument("--api-key", default="")
     p_inst.add_argument("--full-vocab", action="store_true")
     p_inst.add_argument("--no-webui", action="store_true")
+    p_inst.add_argument("--variant", choices=["base", "swift"], default="base", help="Model weights: base (Qwen4-35B-A3B) or swift (ukisai Swift-Qwen4-35B-A3B, -57%% total tokens on CPU coding eval)")
 
     p_start = sub.add_parser("start", help="Launch Web Chat + local Pure-CPU llama-server")
     p_start.add_argument("--model", default="", help="Path to GGUF model (auto-detected if omitted)")
+    p_start.add_argument("--variant", choices=["base", "swift", "auto"], default="auto", help="Model variant to auto-detect: auto (prefer base, fallback to swift), base (Qwen4 only), or swift (Swift-Qwen4 only)")
     p_start.add_argument("--llama-bin", default="", help="Path to llama-server binary")
     p_start.add_argument("--host", default="127.0.0.1")
     p_start.add_argument("--port", type=int, default=8080)

@@ -30,7 +30,10 @@ def ask(messages, max_tokens=3000):
     msg = resp["choices"][0]["message"]
     content = msg.get("content") or ""
     tim = resp.get("timings", {})
-    return content, round(tim.get("predicted_per_second", 0.0), 1), tim.get("predicted_n", 0), round(dt, 2)
+    usage = resp.get("usage", {})
+    ntok = int(tim.get("predicted_n") or usage.get("completion_tokens") or 0)
+    tps = float(tim.get("predicted_per_second") or (ntok / max(dt, 1e-4) if ntok > 0 else 0.0))
+    return content, round(tps, 1), ntok, round(dt, 2)
 
 def extract_code(text, lang_hint=None):
     blocks = re.findall(r"```([a-zA-Z0-9_+-]*)[ \t]*\r?\n(.*?)```", text, re.S)

@@ -1,0 +1,91 @@
+{
+  "hardware": "Desktop Intel Core i9-12900K (8 P-cores pinned, AVX2, local NVMe, 0% GPU)",
+  "engine": "ik_llama.cpp + 9 C++/SIMD patches (GSQ3-HCQ5-F32R, -dple -rtr --no-mmap -ser 4,0.40 suffix:8+mtp:4)",
+  "shard2_ngram_q8_sha256": "537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e",
+  "coding_3task_h2h": {
+    "base": {
+      "label": "base-qwen4",
+      "wall_s": 128.71,
+      "total_tokens": 2898,
+      "avg_tps": 23.7,
+      "rows": [
+        {
+          "id": "algo_dp",
+          "dt_s": 54.38,
+          "ntok": 1168,
+          "tps": 21.8,
+          "reason_chars": 2866,
+          "content_chars": 1437
+        },
+        {
+          "id": "csv_rfc4180",
+          "dt_s": 53.52,
+          "ntok": 1198,
+          "tps": 22.8,
+          "reason_chars": 2967,
+          "content_chars": 1740
+        },
+        {
+          "id": "ts_lru",
+          "dt_s": 20.8,
+          "ntok": 532,
+          "tps": 26.5,
+          "reason_chars": 48,
+          "content_chars": 1798
+        }
+      ]
+    },
+    "swift": {
+      "label": "swift-qwen4",
+      "wall_s": 56.51,
+      "total_tokens": 1243,
+      "avg_tps": 23.7,
+      "rows": [
+        {
+          "id": "algo_dp",
+          "dt_s": 23.05,
+          "ntok": 446,
+          "tps": 20.1,
+          "reason_chars": 0,
+          "content_chars": 1615
+        },
+        {
+          "id": "csv_rfc4180",
+          "dt_s": 25.15,
+          "ntok": 595,
+          "tps": 24.3,
+          "reason_chars": 0,
+          "content_chars": 2357
+        },
+        {
+          "id": "ts_lru",
+          "dt_s": 8.31,
+          "ntok": 202,
+          "tps": 26.8,
+          "reason_chars": 0,
+          "content_chars": 623
+        }
+      ]
+    },
+    "token_reduction_pct": 57.1,
+    "wall_speedup_x": 2.28
+  },
+  "tool_voice_8task_h2h": {
+    "base": {
+      "passed": 8,
+      "total": 8,
+      "avg_latency_ms": 6705.8,
+      "avg_ttft_ms": 1461.2,
+      "avg_decode_tps": 23.6,
+      "total_completion_tokens": 852
+    },
+    "swift": {
+      "passed": 8,
+      "total": 8,
+      "avg_latency_ms": 6895.4,
+      "avg_ttft_ms": 1652.8,
+      "avg_decode_tps": 20.9,
+      "total_completion_tokens": 808
+    }
+  }
+}

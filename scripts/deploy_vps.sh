@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Reproducible 1-command Ubuntu 24.04 CPU VPS deployment for qwen4-cpu (Qwen4-35B-A3B, zero GPU)
 # Usage:
-#   sudo bash scripts/deploy_vps.sh [--profile gsq3-hcq5|gsq3-pro|gsq2-pro|gsq3-compact] [--port 8080] [--api-key sk-...] [--low-ram] [--full-vocab] [--no-webui]
+#   sudo bash scripts/deploy_vps.sh [--variant base|swift] [--profile gsq3-hcq5|gsq3-pro|gsq2-pro|gsq3-compact] [--port 8080] [--api-key sk-...] [--low-ram] [--full-vocab] [--no-webui]
 set -euo pipefail
 
+VARIANT="base"
 PROFILE="gsq3-hcq5"
 PORT="8080"
 BACKEND_PORT="8081"
@@ -19,6 +20,7 @@ INSTALL_DIR="/opt/qwen4"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --variant) VARIANT="$2"; shift 2 ;;
     --profile) PROFILE="$2"; shift 2 ;;
     --port) PORT="$2"; shift 2 ;;
     --api-key) API_KEY="$2"; shift 2 ;;
@@ -60,20 +62,32 @@ cmake -S "$INSTALL_DIR/ik_llama.cpp" -B "$INSTALL_DIR/ik_llama.cpp/build" -G Nin
 cmake --build "$INSTALL_DIR/ik_llama.cpp/build" -j "$THREADS" --target llama-cli llama-quantize llama-server >/tmp/ik_build.log 2>&1 &
 BUILD_PID=$!
 
-if [ "$PROFILE" = "gsq2-pro" ]; then
-  SRC_NAME="Qwen4-35B-A3B-GSQ-RCO-IQ2_S-00001-of-00002.gguf"
-  OUT_PRE="$INSTALL_DIR/models/Qwen4-GSQ2-ActiveSlim-Pro"
-elif [ "$PROFILE" = "gsq3-hcq5" ]; then
-  SRC_NAME="Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf"
-  OUT_PRE="$INSTALL_DIR/models/Qwen4-GSQ3-HCQ5-F32R"
+if [ "$VARIANT" = "swift" ]; then
+  SRC_HF_REPO="ukisai/Swift-Qwen4-35B-A3B-GSQ-RCO-GGUF"
+  MODEL_PREFIX="Swift-Qwen4"
+elif [ "$VARIANT" = "base" ]; then
+  SRC_HF_REPO="ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF"
+  MODEL_PREFIX="Qwen4"
 else
-  SRC_NAME="Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf"
-  OUT_PRE="$INSTALL_DIR/models/Qwen4-GSQ3-ActiveSlim-Pro"
+  echo "Unknown --variant: $VARIANT (expected: base or swift)" >&2
+  exit 1
+fi
+
+if [ "$PROFILE" = "gsq2-pro" ]; then
+  SRC_NAME="${MODEL_PREFIX}-35B-A3B-GSQ-RCO-IQ2_S-00001-of-00002.gguf"
+  OUT_PRE="$INSTALL_DIR/models/${MODEL_PREFIX}-GSQ2-ActiveSlim-Pro"
+elif [ "$PROFILE" = "gsq3-hcq5" ]; then
+  SRC_NAME="${MODEL_PREFIX}-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf"
+  OUT_PRE="$INSTALL_DIR/models/${MODEL_PREFIX}-GSQ3-HCQ5-F32R"
+else
+  SRC_NAME="${MODEL_PREFIX}-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf"
+  OUT_PRE="$INSTALL_DIR/models/${MODEL_PREFIX}-GSQ3-ActiveSlim-Pro"
 fi
 
 aria2c -q -x 16 -s 16 -k 16M --allow-overwrite=false -d "$INSTALL_DIR/models" -o "$SRC_NAME" \
-  "https://huggingface.co/ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF/resolve/main/$SRC_NAME" &
+  "https://huggingface.co/${SRC_HF_REPO}/resolve/main/$SRC_NAME" &
 P1=$!
+# Shard 2 (20.5B n-gram table) is byte-for-byte identical between base Qwen4 and Swift-Qwen4 (verified SHA-256)
 aria2c -q -x 16 -s 16 -k 16M --allow-overwrite=false -d "$INSTALL_DIR/models" -o "Qwen4-35B-A3B-ngram-Q8_0.gguf" \
   "https://huggingface.co/ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF/resolve/main/ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf" &
 P2=$!
